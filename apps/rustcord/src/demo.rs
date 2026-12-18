@@ -1312,6 +1312,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
 
     while let Some(cmd) = rx.recv().await {
         match cmd {
+            Command::SpacebarLogin { .. } | Command::SpacebarRegister { .. } => {
+                em.emit(Event::SpacebarAuth(Ok("demo".into())));
+            }
             Command::Login { .. } => {
                 em.emit(Event::Gateway(GatewayEvent::Connecting));
                 sleep(Duration::from_millis(300)).await;

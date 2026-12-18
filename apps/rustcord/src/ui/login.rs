@@ -37,7 +37,7 @@ impl RustCord {
             }
 
             let card_w = (area.width() - 32.0).clamp(280.0, 440.0);
-            let card_h = if self.login.register_mode { 430.0 } else if self.login.token_mode { 300.0 } else { 370.0 };
+            let card_h: f32 = if self.login.register_mode { 430.0 } else if self.login.token_mode { 300.0 } else { 370.0 };
             let card = Rect::from_center_size(area.center(), vec2(card_w, card_h.min(area.height() - 24.0)));
             ui.painter().rect_filled(card, 8.0, t.bg_primary);
             ui.painter().rect_stroke(card, 8.0, Stroke::new(1.0, t.border_subtle));
