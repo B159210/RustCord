@@ -36,6 +36,8 @@ pub enum Command {
     /// replacing the one before. Its events carry `session`, so the app can
     /// ignore what a replaced session still sends.
     Login { session: u64, account: Option<Id>, token: String },
+    SpacebarLogin { login: String, password: String },
+    SpacebarRegister { email: String, username: String, password: String },
     /// Discord replaced the session's login token: requests use this one now.
     Token(String),
     /// Log out: the session is ended at Discord too (as its own client does), so
@@ -283,6 +285,7 @@ pub fn page_request(request: discord::http::PageRequest, wanted: std::sync::Arc<
 }
 
 pub enum Event {
+    SpacebarAuth(Result<String, String>),
     Gateway(GatewayEvent),
     /// Discord refused the login on a request: the session is over, as
     /// with the gateway's `AuthFailed` (see `Http::login_refused`).
@@ -1025,6 +1028,20 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     gateway::run(token, start, grx, emit).await;
                 });
                 gateway = Some(gtx);
+            }
+            Command::SpacebarLogin { login, password } => {
+                let (http, em) = (Http::new(None), em.clone());
+                tokio::spawn(async move {
+                    let res = http.login_password(&login, &password).await.map_err(|e| format!("{e:#}"));
+                    em.emit(Event::SpacebarAuth(res));
+                });
+            }
+            Command::SpacebarRegister { email, username, password } => {
+                let (http, em) = (Http::new(None), em.clone());
+                tokio::spawn(async move {
+                    let res = http.register_account(&email, &username, &password).await.map_err(|e| format!("{e:#}"));
+                    em.emit(Event::SpacebarAuth(res));
+                });
             }
             Command::Token(token) => http.set_token(token),
             Command::SetStatus { status, custom, emoji } => {
@@ -2125,8 +2142,8 @@ pub fn spawn_theme_fetch(client: reqwest::Client, url: String, em: Emitter) {
 /// as text/plain), and how much of the file is left after it.
 async fn fetch_text_preview(client: &reqwest::Client, url: &str) -> Result<(String, u64), String> {
     use crate::ui::text_preview::PREVIEW_BYTES;
-    if !url.starts_with("https://") {
-        return Err("only https:// links are loaded".into());
+    if !discord::http::is_allowed_media_url(url) {
+        return Err("only allowed media links are loaded".into());
     }
     let sent = std::time::Instant::now();
     let range = format!("bytes=0-{}", PREVIEW_BYTES - 1);
@@ -2167,8 +2184,8 @@ fn normalize_theme_url(url: &str) -> String {
 const THEME_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
-    if !url.starts_with("https://") {
-        return Err("only https:// links are loaded".into());
+    if !discord::http::is_allowed_media_url(url) {
+        return Err("only allowed media links are loaded".into());
     }
     let mut resp = client.get(url).send().await.map_err(|e| e.without_url().to_string())?;
     let status = resp.status();

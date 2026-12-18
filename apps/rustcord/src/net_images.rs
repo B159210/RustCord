@@ -279,7 +279,7 @@ impl ImageLoader for FastImages {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str, hint: SizeHint) -> ImageLoadResult {
-        let web = uri.starts_with("https://");
+        let web = discord::http::is_allowed_media_url(uri);
         // The player's frames aren't this loader's. (A GIF is: its first frame.)
         let video_frame = crate::video::split_frame_uri(uri).is_some();
         if !web || video_frame {
@@ -685,8 +685,7 @@ const CALL_OFF_CHECK: Duration = Duration::from_millis(25);
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn fetch_uncached(url: &str, deadline: Instant, cancelled: &dyn Fn() -> bool) -> Option<Arc<[u8]>> {
     let url = without_fragment(url);
-    // (Never plain http, as for every picture.)
-    if !url.starts_with("https://") {
+    if !discord::http::is_allowed_media_url(url) {
         return None;
     }
     while let Some(files) = FILES.get() {
@@ -727,8 +726,9 @@ impl Fetcher {
             return None;
         }
         let sent = Instant::now();
+        let fetch_url = discord::http::rewrite_cdn_url(url);
         let download = async {
-            let mut resp = self.client.get(url).send().await.map_err(Fetch::Net)?.error_for_status().map_err(Fetch::Net)?;
+            let mut resp = self.client.get(&fetch_url).send().await.map_err(Fetch::Net)?.error_for_status().map_err(Fetch::Net)?;
             if resp.content_length().is_some_and(|n| n > MAX_DOWNLOAD as u64) {
                 return Err(Fetch::TooBig);
             }
@@ -911,8 +911,7 @@ impl BytesLoader for NetImages {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        // (Never plain http: anyone on the network could read or swap the picture.)
-        if !uri.starts_with("https://") {
+        if !discord::http::is_allowed_media_url(uri) {
             return Err(LoadError::NotSupported);
         }
         let uri = without_fragment(uri);
@@ -955,8 +954,9 @@ impl BytesLoader for NetImages {
                 return;
             }
             let sent = std::time::Instant::now();
+            let fetch_url = discord::http::rewrite_cdn_url(&url);
             let result = async {
-                let mut resp = client.get(&url).send().await.map_err(Fetch::Net)?.error_for_status().map_err(Fetch::Net)?;
+                let mut resp = client.get(&fetch_url).send().await.map_err(Fetch::Net)?.error_for_status().map_err(Fetch::Net)?;
                 let mime = resp
                     .headers()
                     .get(reqwest::header::CONTENT_TYPE)

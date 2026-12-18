@@ -364,7 +364,7 @@ pub fn websocket_headers() -> [(&'static str, String); 6] {
         ("Pragma", "no-cache".into()),
         ("Cache-Control", "no-cache".into()),
         ("User-Agent", user_agent()),
-        ("Origin", "https://discord.com".into()),
+        ("Origin", crate::http::origin_base().to_owned()),
         ("Accept-Encoding", accept_encoding().into()),
         ("Accept-Language", accept_language()),
     ]
@@ -415,6 +415,9 @@ pub(crate) fn browser_emulation() -> wreq_util::Emulation {
 /// the account; about 80 KB. On the run's one connection to discord.com, as
 /// a browser loads the page in the tab it then uses.
 pub async fn fetch_client_build_number() -> anyhow::Result<u64> {
+    if crate::http::origin_base() != "https://discord.com" {
+        return Ok(0);
+    }
     let client = crate::http::discord_client();
     let get = |url: String| {
         let req = client

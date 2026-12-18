@@ -871,7 +871,7 @@ fn decode_ahead(ctx: &egui::Context, m: &Message, max_w: f32, mask: u8, valid: i
             }
             None => attachment_picture(a, max_w).0,
         };
-        if url.starts_with("https://") {
+        if discord::http::is_allowed_media_url(&url) {
             let _ = ctx.try_load_image(&url, egui::load::SizeHint::default());
         }
     }

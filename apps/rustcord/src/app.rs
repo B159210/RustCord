@@ -44,6 +44,15 @@ pub struct LoginState {
     pub no_runtime: bool,
     /// Where the login page goes: under the title bar and the notice bar.
     pub webview_rect: Option<egui::Rect>,
+    pub email: String,
+    pub username: String,
+    pub password: String,
+    pub token_input: String,
+    pub register_mode: bool,
+    pub token_mode: bool,
+    pub show_password: bool,
+    pub busy: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1881,6 +1890,21 @@ impl RustCord {
 
     fn handle_event(&mut self, event: Event) {
         match event {
+            Event::SpacebarAuth(res) => {
+                self.login.busy = false;
+                match res {
+                    Ok(token) => {
+                        self.login.error = None;
+                        self.login.password.clear();
+                        self.login.token_input.clear();
+                        self.login_handed_at = Some(Instant::now());
+                        self.login_with_token(token);
+                    }
+                    Err(e) => {
+                        self.login.error = Some(e);
+                    }
+                }
+            }
             Event::Gateway(g) => match g {
                 GatewayEvent::Connecting => {
                     if self.conn != ConnState::Online {
@@ -5012,73 +5036,13 @@ impl RustCord {
 }
 
 impl RustCord {
-    /// Open / move / close the login page, and pick up its token.
-    fn manage_login_view(&mut self, frame: &eframe::Frame) {
-        // A finished login page is retired at once (hidden and emptied) and
-        // destroyed a few seconds later, so Windows Hello / WebView2 can wind
-        // down first. Destroying it ends its WebView2 processes.
+    fn manage_login_view(&mut self, _frame: &eframe::Frame) {
         if self.retired_login_view.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(4)) {
             self.retired_login_view = None;
             crate::diagnostics::release_unused_memory();
-            log::info!("login: login page destroyed");
         }
         if self.screen != Screen::Login {
             self.retire_login_view();
-            return;
-        }
-        let Some(rect) = self.login.webview_rect else { return };
-        let ppp = self.ctx.pixels_per_point();
-        let Some(v) = &self.login_view else {
-            let commands = self.backend.commands();
-            let proxy = move |request, wanted, reply| {
-                let _ = commands.send(Command::PageRequest { request, wanted, reply });
-            };
-            let started = Instant::now();
-            match crate::login_view::LoginView::open(frame, &self.ctx, rect, ppp, self.theme.bg_tertiary, proxy) {
-                Ok(v) => {
-                    log::info!("login: login page opened ({} ms)", started.elapsed().as_millis());
-                    self.login_view = Some(v);
-                    self.login_opened_at = Some(Instant::now());
-                }
-                Err(e) => {
-                    self.login.no_runtime = crate::login_view::runtime_missing();
-                    log::warn!("login: {e} (after {} ms{})", started.elapsed().as_millis(), if self.login.no_runtime { ", no WebView2 Runtime on this PC" } else { "" });
-                    self.login.open_error = Some(e);
-                    // (This frame is drawn already: the next one says so.)
-                    self.ctx.request_repaint();
-                }
-            }
-            return;
-        };
-        v.set_bounds(rect, ppp);
-        for url in v.links() {
-            self.ctx.open_url(egui::OpenUrl::new_tab(url));
-        }
-        if let Some(note) = v.note() {
-            self.login.notice = Some(note);
-        }
-        let mut token = v.token();
-        // Dev aid (demo only): RUSTCORD_DEV_VIEW=login-done completes a login
-        // 10 s after the page opened, the same way a real one does.
-        if self.demo
-            && crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("login-done")
-            && self.login_opened_at.is_some_and(|t| t.elapsed() > Duration::from_secs(10))
-        {
-            token = Some("demo".into());
-        }
-        if let Some(token) = token {
-            log::info!("login: got login {} from the login page", crate::accounts::token_tag(&token));
-            self.retire_login_view();
-            self.login_handed_at = Some(Instant::now());
-            self.login_with_token(token);
-        } else if v.failed() {
-            // (After the login: one that came before the page went still counts.)
-            self.retire_login_view();
-            self.login.no_runtime = false;
-            self.login.open_error = Some(crate::i18n::tr("WebView2, which shows Discord's login page, stopped working.").to_string());
-            self.ctx.request_repaint();
-        } else {
-            v.deliver_answers();
         }
     }
 

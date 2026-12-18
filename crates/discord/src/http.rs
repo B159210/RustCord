@@ -13,7 +13,75 @@ use std::time::{Duration, Instant};
 
 /// The API version Discord's web client speaks (`GLOBAL_ENV.API_VERSION`).
 /// v10 also refuses some of its calls (ringing: "Missing Permissions").
-pub const API_BASE: &str = "https://discord.com/api/v9";
+pub const API_BASE: &str = "http://127.0.0.1:3001/api/v9";
+
+pub fn api_base() -> &'static str {
+    static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        std::env::var("RUSTCORD_API_BASE")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| API_BASE.to_owned())
+    })
+}
+
+pub fn origin_base() -> &'static str {
+    static ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(|| {
+        if let Ok(v) = std::env::var("RUSTCORD_ORIGIN") {
+            let t = v.trim().trim_end_matches('/').to_owned();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        if let Ok(u) = reqwest::Url::parse(api_base())
+            && let Some(h) = u.host_str()
+        {
+            return match u.port() {
+                Some(p) => format!("{}://{h}:{p}", u.scheme()),
+                None => format!("{}://{h}", u.scheme()),
+            };
+        }
+        "http://127.0.0.1:3001".to_owned()
+    })
+}
+
+pub fn cdn_base() -> &'static str {
+    static CDN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CDN.get_or_init(|| {
+        std::env::var("RUSTCORD_CDN_BASE")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| origin_base().to_owned())
+    })
+}
+
+pub fn rewrite_cdn_url(url: &str) -> String {
+    let base = cdn_base();
+    for prefix in ["https://cdn.discordapp.com", "https://media.discordapp.net"] {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            if rest.starts_with("/assets/") || rest.starts_with("/badge-icons/") || rest.starts_with("/app-assets/") {
+                return url.to_owned();
+            }
+            return format!("{base}{rest}");
+        }
+    }
+    url.to_owned()
+}
+
+pub fn is_allowed_media_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    if let (Ok(u), Ok(cdn)) = (reqwest::Url::parse(url), reqwest::Url::parse(cdn_base())) {
+        return u.scheme() == cdn.scheme()
+            && u.host_str() == cdn.host_str()
+            && u.port_or_known_default() == cdn.port_or_known_default();
+    }
+    false
+}
 /// Discord's answer when a file is over what this account may upload here.
 const FILE_TOO_LARGE: u64 = 40005;
 
@@ -590,7 +658,8 @@ pub fn account_locale() -> Option<String> {
 /// of 10.
 pub fn https_only_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.url().scheme() != "https" {
+        let ok_http = is_allowed_media_url(attempt.url().as_str());
+        if attempt.url().scheme() != "https" && !ok_http {
             attempt.error("redirected to an address that isn't https")
         } else if attempt.previous().len() > 10 {
             attempt.error("too many redirects")
@@ -620,7 +689,7 @@ fn discord_headers() -> reqwest::header::HeaderMap {
     put("accept-language", crate::fingerprint::accept_language());
     // What the browser asks for (and the client unpacks).
     put("accept-encoding", crate::fingerprint::accept_encoding().into());
-    put("referer", "https://discord.com/channels/@me".into());
+    put("referer", format!("{}/channels/@me", origin_base()));
     // What the browser adds to a page's own API calls (the web client's are
     // XMLHttpRequests from discord.com to discord.com).
     for (name, value) in crate::fingerprint::client_hints().into_iter().flatten() {
@@ -656,7 +725,7 @@ fn identified(client: &wreq::Client, method: Method, url: &str, headers: reqwest
     let origin = sends_origin(&method);
     let req = client.request(method, url).headers(headers).header("user-agent", crate::fingerprint::user_agent());
     if origin {
-        req.header("origin", "https://discord.com")
+        req.header("origin", origin_base())
     } else {
         req
     }
@@ -1015,7 +1084,7 @@ impl Http {
     /// The request behind `request_with`; `held` is how long the caller
     /// already waited before it (history pacing), for the Request Log.
     async fn send_json(&self, method: Method, path: &str, body: Option<Value>, extra: &[(&str, String)], held: Duration) -> Result<Value> {
-        let url = format!("{API_BASE}{path}");
+        let url = format!("{}{path}", api_base());
         let route = ratelimit::route_key(&method, path);
         guard::note(&method, path, body.as_ref());
         let mut held = held;
@@ -1111,7 +1180,7 @@ impl Http {
     /// plus one file part named `file`.
     pub async fn upload_form(&self, path: &str, fields: &[(String, String)], file: (String, Vec<u8>, String)) -> Result<Value> {
         use wreq::multipart::{Form, Part};
-        let url = format!("{API_BASE}{path}");
+        let url = format!("{}{path}", api_base());
         let route = ratelimit::route_key(&Method::POST, path);
         guard::note(&Method::POST, path, None);
         for _ in 0..3 {
@@ -1155,7 +1224,7 @@ impl Http {
     /// For account changes, where a 401 can be "verify it's you first".
     pub async fn request_raw(&self, method: Method, path: &str, body: Option<Value>, extra: &[(&str, String)]) -> Result<(u16, Value)> {
         let (token, live) = self.authorization()?;
-        let mut req = self.discord_request(method.clone(), &format!("{API_BASE}{path}"));
+        let mut req = self.discord_request(method.clone(), &format!("{}{path}", api_base()));
         if let Some(token) = &token {
             req = req.header("Authorization", token);
         }
@@ -1289,8 +1358,8 @@ impl Http {
             let (Some(url), Some(stored)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
                 return Err(anyhow!("Discord didn't say where to upload {}", u.filename));
             };
-            if !url.starts_with("https://") {
-                return Err(anyhow!("Discord's upload address for {} isn't secure (https)", u.filename));
+            if !is_allowed_media_url(url) {
+                return Err(anyhow!("Discord's upload address for {} isn't allowed", u.filename));
             }
             // (No token: this goes to the storage service, not to Discord's API.
             // The address is a signed link, so it stays out of the error.)
@@ -1824,6 +1893,48 @@ impl Http {
 
     /// End this session at Discord, the way its own client logs out: the token
     /// stops working everywhere. Nothing to do without a token.
+    pub async fn login_password(&self, login: &str, password: &str) -> Result<String> {
+        let v = self
+            .request(
+                Method::POST,
+                "/auth/login",
+                Some(json!({
+                    "login": login,
+                    "password": password,
+                    "undelete": false,
+                    "login_source": Value::Null,
+                    "gift_code_sku_id": Value::Null,
+                })),
+            )
+            .await?;
+        v["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .ok_or_else(|| anyhow!("Server did not return a login token"))
+    }
+
+    pub async fn register_account(&self, email: &str, username: &str, password: &str) -> Result<String> {
+        let v = self
+            .request(
+                Method::POST,
+                "/auth/register",
+                Some(json!({
+                    "email": email,
+                    "username": username,
+                    "password": password,
+                    "consent": true,
+                    "date_of_birth": "2000-01-01",
+                })),
+            )
+            .await?;
+        v["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .ok_or_else(|| anyhow!("Server did not return a registration token"))
+    }
+
     pub async fn logout(&self) -> Result<()> {
         // (A login Discord refused is over already.)
         if self.token().is_none() || self.login_refused() {

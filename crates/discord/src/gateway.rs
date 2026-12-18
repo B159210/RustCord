@@ -40,7 +40,18 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 use wreq::ws::message::Message as WsMessage;
 
-pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
+pub const GATEWAY_URL: &str = "ws://127.0.0.1:3001";
+
+pub fn gateway_url() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        std::env::var("RUSTCORD_GATEWAY_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| GATEWAY_URL.to_owned())
+    })
+}
 
 /// Commands queued while there's no live session (before READY, or during
 /// a reconnect backoff) are sent once there is one; older ones are dropped.
@@ -82,6 +93,13 @@ enum SessionEnd {
 /// Is this an address the login token may be sent to (RESUME carries it)?
 /// Only Discord's own gateways, over TLS: `wss://` on discord.gg.
 fn is_discord_gateway(url: &str) -> bool {
+    if let (Ok(u), Ok(cfg)) = (reqwest::Url::parse(url), reqwest::Url::parse(gateway_url()))
+        && u.scheme() == cfg.scheme()
+        && u.host_str() == cfg.host_str()
+        && u.port_or_known_default() == cfg.port_or_known_default()
+    {
+        return true;
+    }
     let Some(rest) = url.strip_prefix("wss://") else { return false };
     let host = rest.split(['/', '?', ':']).next().unwrap_or_default().to_ascii_lowercase();
     host == "discord.gg" || host.ends_with(".discord.gg")
@@ -290,7 +308,7 @@ where
         emit(GatewayEvent::Connecting);
         let base = match (&state.session_id, &state.resume_url) {
             (Some(_), Some(url)) => url.clone(),
-            _ => GATEWAY_URL.to_string(),
+            _ => gateway_url().to_string(),
         };
         // As Discord's web client builds it in a browser (zstd-stream is only
         // for its desktop app): one deflate stream per connection.
