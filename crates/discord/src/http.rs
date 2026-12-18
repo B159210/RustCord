@@ -35,13 +35,13 @@ pub fn origin_base() -> &'static str {
                 return t;
             }
         }
-        if let Ok(u) = reqwest::Url::parse(api_base())
-            && let Some(h) = u.host_str()
-        {
-            return match u.port() {
-                Some(p) => format!("{}://{h}:{p}", u.scheme()),
-                None => format!("{}://{h}", u.scheme()),
-            };
+        if let Ok(u) = reqwest::Url::parse(api_base()) {
+            if let Some(h) = u.host_str() {
+                return match u.port() {
+                    Some(p) => format!("{}://{h}:{p}", u.scheme()),
+                    None => format!("{}://{h}", u.scheme()),
+                };
+            }
         }
         "http://127.0.0.1:3001".to_owned()
     })

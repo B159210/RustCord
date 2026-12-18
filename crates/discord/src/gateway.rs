@@ -93,12 +93,13 @@ enum SessionEnd {
 /// Is this an address the login token may be sent to (RESUME carries it)?
 /// Only Discord's own gateways, over TLS: `wss://` on discord.gg.
 fn is_discord_gateway(url: &str) -> bool {
-    if let (Ok(u), Ok(cfg)) = (reqwest::Url::parse(url), reqwest::Url::parse(gateway_url()))
-        && u.scheme() == cfg.scheme()
-        && u.host_str() == cfg.host_str()
-        && u.port_or_known_default() == cfg.port_or_known_default()
-    {
-        return true;
+    if let (Ok(u), Ok(cfg)) = (reqwest::Url::parse(url), reqwest::Url::parse(gateway_url())) {
+        if u.scheme() == cfg.scheme()
+            && u.host_str() == cfg.host_str()
+            && u.port_or_known_default() == cfg.port_or_known_default()
+        {
+            return true;
+        }
     }
     let Some(rest) = url.strip_prefix("wss://") else { return false };
     let host = rest.split(['/', '?', ':']).next().unwrap_or_default().to_ascii_lowercase();
