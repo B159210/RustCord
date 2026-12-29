@@ -40,7 +40,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 use wreq::ws::message::Message as WsMessage;
 
-pub const GATEWAY_URL: &str = "ws://127.0.0.1:3001";
+pub const GATEWAY_URL: &str = "ws://localhost:3000";
 
 pub fn gateway_url() -> &'static str {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();

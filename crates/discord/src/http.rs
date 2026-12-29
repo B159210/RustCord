@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 /// The API version Discord's web client speaks (`GLOBAL_ENV.API_VERSION`).
 /// v10 also refuses some of its calls (ringing: "Missing Permissions").
-pub const API_BASE: &str = "http://127.0.0.1:3001/api/v9";
+pub const API_BASE: &str = "http://localhost:3000/api/v9";
 
 pub fn api_base() -> &'static str {
     static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -43,7 +43,7 @@ pub fn origin_base() -> &'static str {
                 };
             }
         }
-        "http://127.0.0.1:3001".to_owned()
+        "http://localhost:3000".to_owned()
     })
 }
 
@@ -62,7 +62,7 @@ pub fn rewrite_cdn_url(url: &str) -> String {
     let base = cdn_base();
     for prefix in ["https://cdn.discordapp.com", "https://media.discordapp.net"] {
         if let Some(rest) = url.strip_prefix(prefix) {
-            if rest.starts_with("/assets/") || rest.starts_with("/badge-icons/") || rest.starts_with("/app-assets/") {
+            if rest.starts_with("/assets/") || rest.starts_with("/badge-icons/") || rest.starts_with("/app-assets/") || rest.starts_with("/embed/avatars/") {
                 return url.to_owned();
             }
             return format!("{base}{rest}");
